@@ -44,6 +44,16 @@ export interface Ticket {
   passengerEmail?: string;
   /** The outbound (and, for returns, inbound) legs we should check. */
   journeys: Journey[];
+  /** Who travelled, when the ticket came from a company booking export. */
+  traveller?: Traveller;
+}
+
+/** A company traveller, from a business booking export. */
+export interface Traveller {
+  name?: string;
+  email?: string;
+  /** Cost centre / department, so recovered money can be credited back. */
+  costCentre?: string;
 }
 
 /** The outcome of checking one journey leg against live/historic rail data. */

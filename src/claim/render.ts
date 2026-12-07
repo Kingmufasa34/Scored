@@ -1,5 +1,6 @@
 import type { Claim } from '../types.js';
 import { formatClaimFields } from './fields.js';
+import { claimDeadline, evidenceUrl } from '../bookings/report.js';
 
 /** Render a prepared claim as copy-paste-ready Markdown for manual filing. */
 export function renderClaimMarkdown(claim: Claim): string {
@@ -28,11 +29,13 @@ export function renderClaimMarkdown(claim: Claim): string {
 | Ticket type | ${claim.ticket.ticketType} |
 | Fare paid | ${f.fare || '—'} |
 | Your email | ${f.email || '—'} |
+${claim.ticket.traveller?.name ? `| Traveller | ${claim.ticket.traveller.name} |\n` : ''}${claim.ticket.traveller?.costCentre ? `| Cost centre | ${claim.ticket.traveller.costCentre} |\n` : ''}
+**Claim by:** ${claimDeadline(claim.delay.journey.date)}
 
 ## Evidence
-- RTT service: ${claim.delay.serviceUid ?? 'n/a'}
+- Realtime Trains service: ${claim.delay.serviceUid ?? 'n/a'}${evidenceUrl(claim) ? ` — ${evidenceUrl(claim)}` : ''}
 - Booked arrival: ${claim.delay.bookedArrival ?? '—'} · Actual: ${claim.delay.actualArrival ?? (claim.delay.cancelled ? 'cancelled' : '—')}
-- Source email id: ${claim.ticket.sourceMessageId}
+- Source: ${claim.ticket.sourceMessageId}
 
 _Prepared by Scored on ${new Date().toISOString()}. Verify before submitting._
 `;

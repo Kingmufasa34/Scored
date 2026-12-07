@@ -32,9 +32,9 @@ export const DELAY_REPAY_30: Scheme = {
  * operator's own Delay Repay page before relying on a payout figure.
  */
 const OPERATORS: Record<string, Operator> = {
-  GW: op('GW', 'Great Western Railway', DELAY_REPAY_15, 'https://www.gwr.com/delayrepay'),
+  GW: op('GW', 'Great Western Railway', DELAY_REPAY_15, 'https://www.gwr.com/DelayRepay'),
   GR: op('GR', 'LNER', DELAY_REPAY_30, 'https://www.lner.co.uk/delay-repay/'),
-  VT: op('VT', 'Avanti West Coast', DELAY_REPAY_15, 'https://www.avantiwestcoast.co.uk/help-and-support/delays-and-compensation'),
+  VT: op('VT', 'Avanti West Coast', DELAY_REPAY_15, 'https://www.avantiwestcoast.co.uk/delayrepay'),
   XC: op('XC', 'CrossCountry', DELAY_REPAY_15, 'https://www.crosscountrytrains.co.uk/delay-repay'),
   SW: op('SW', 'South Western Railway', DELAY_REPAY_15, 'https://www.southwesternrailway.com/plan-my-journey/delay-repay'),
   SE: op('SE', 'Southeastern', DELAY_REPAY_15, 'https://www.southeasternrailway.co.uk/help-and-support/delay-repay'),

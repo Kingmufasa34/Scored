@@ -75,3 +75,86 @@ function addMinutes(hhmm: string, mins: number): string {
   const mm = (total % 60).toString().padStart(2, '0');
   return `${hh}:${mm}`;
 }
+
+/** Operator each sample route runs on, for the business demo. */
+const ROUTE_OPERATOR: Record<string, string> = {
+  'EUS-MAN': 'VT', 'MAN-EUS': 'VT',
+  'PAD-BRI': 'GW', 'BRI-PAD': 'GW',
+  'KGX-YRK': 'GR', 'YRK-KGX': 'GR',
+  'EUS-BHM': 'VT', 'BHM-EUS': 'VT',
+  'BHM-TFC': 'LM', 'TFC-BHM': 'LM',
+};
+
+/**
+ * Rail provider for the business demo: outcomes are keyed by route + booked
+ * departure, so a sample bookings export produces a realistic mix of on-time,
+ * late and cancelled legs without touching the network.
+ */
+export class FixtureBusinessRailProvider implements RailDataProvider {
+  readonly name = 'fixture-business-rail';
+  constructor(private readonly outcomes: Record<string, number | 'cancelled'> = BUSINESS_OUTCOMES) {}
+
+  async checkJourney(journey: Journey): Promise<DelayResult> {
+    const route = `${journey.originCrs}-${journey.destinationCrs}`;
+    const key = `${route}@${journey.scheduledDeparture ?? ''}`;
+    const outcome = this.outcomes[key] ?? 0;
+    const bookedArrival = journey.scheduledArrival ?? '12:00';
+    const cancelled = outcome === 'cancelled';
+    const arrival = computeArrival({
+      cancelled,
+      gbttBookedArrival: bookedArrival.replace(':', ''),
+      realtimeArrival: cancelled ? undefined : addMinutes(bookedArrival, outcome as number).replace(':', ''),
+    });
+    return {
+      journey,
+      matched: true,
+      serviceUid: `D${Math.abs(hash(key + journey.date)) % 90000 + 10000}`,
+      operatorCode: ROUTE_OPERATOR[route],
+      bookedArrival: arrival.bookedArrival,
+      actualArrival: arrival.actualArrival,
+      cancelled: arrival.cancelled,
+      delayMinutes: arrival.delayMinutes,
+    };
+  }
+}
+
+const BUSINESS_OUTCOMES: Record<string, number | 'cancelled'> = {
+  'EUS-MAN@07:20': 38,
+  'MAN-EUS@17:55': 'cancelled',
+  'PAD-BRI@08:30': 17,
+  'KGX-YRK@06:30': 72,
+  'EUS-BHM@07:03': 22,
+  'BHM-TFC@08:35': 31,
+  'TFC-BHM@17:10': 0,
+  'BHM-EUS@17:50': 125,
+};
+
+/**
+ * A sample company bookings export (Trainline for Business-style columns),
+ * dated relative to today so claim deadlines in the report are realistic.
+ */
+export function sampleBookingsCsv(today = new Date()): string {
+  const d = (daysAgo: number) => {
+    const x = new Date(today);
+    x.setUTCDate(x.getUTCDate() - daysAgo);
+    return `${String(x.getUTCDate()).padStart(2, '0')}/${String(x.getUTCMonth() + 1).padStart(2, '0')}/${x.getUTCFullYear()}`;
+  };
+  return [
+    'Traveller Name,Traveller Email,Cost Centre,Booking Reference,Travel Date,Origin,Destination,Departure Time,Arrival Time,Ticket Type,Fare,Operator',
+    `Amara Okafor,amara.okafor@example.co.uk,Sales,TB10482,${d(3)},London Euston,Manchester Piccadilly,07:20,09:28,Anytime Return,£342.00,Avanti West Coast`,
+    `Amara Okafor,amara.okafor@example.co.uk,Sales,TB10482,${d(3)},Manchester Piccadilly,London Euston,17:55,20:07,Anytime Return,£342.00,Avanti West Coast`,
+    `James Whitfield,james.whitfield@example.co.uk,Consulting,TB10517,${d(9)},London Paddington,Bristol Temple Meads,08:30,10:05,Off-Peak Single,£68.40,GWR`,
+    `Priya Nair,priya.nair@example.co.uk,Consulting,TB10533,${d(24)},London Kings Cross,York,06:30,08:21,Advance Single,£54.90,LNER`,
+    `Tom Ellis,tom.ellis@example.co.uk,Operations,TB10551,${d(12)},EUS,BHM,07:03,08:24,Anytime Return,£214.50,Avanti West Coast`,
+    `Tom Ellis,tom.ellis@example.co.uk,Operations,TB10551,${d(12)},BHM,EUS,17:50,19:14,Anytime Return,£214.50,Avanti West Coast`,
+    `Grace Mensah,grace.mensah@example.co.uk,Operations,TB10560,${d(5)},Birmingham New Street,Telford Central,08:35,09:16,Off-Peak Return,£16.80,West Midlands Railway`,
+    `Grace Mensah,grace.mensah@example.co.uk,Operations,TB10560,${d(5)},Telford Central,Birmingham New Street,17:10,17:52,Off-Peak Return,£16.80,West Midlands Railway`,
+    `Grace Mensah,grace.mensah@example.co.uk,Operations,TB10472,${d(40)},London Euston,Manchester Piccadilly,07:20,09:28,Anytime Single,£190.00,Avanti West Coast`,
+  ].join('\n');
+}
+
+function hash(s: string): number {
+  let h = 0;
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
+  return h;
+}

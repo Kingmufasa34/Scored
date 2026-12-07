@@ -50,6 +50,45 @@ RTT_PASSWORD=your-rtt-password
 
 `credentials.json`, `gmail-token.json` and `.env` are gitignored — never commit them.
 
+## Company flow: check every staff journey from a bookings export
+
+Companies don't need anyone's inbox. Export your rail bookings from your travel
+booking tool (Trainline for Business, your travel management company, an expenses
+system) as CSV and run:
+
+```bash
+npm run dev -- import bookings.csv              # check delays, prepare claims, write the finance report
+npm run dev -- import bookings.csv --preview    # just show what's owed
+npm run dev -- demo --business                  # try it on sample company data, no setup
+```
+
+- One row per journey leg. Column names are matched flexibly (e.g. "Traveller Name",
+  "Passenger", "Employee" all work). Required: travel date, origin, destination.
+  Useful: traveller name/email, cost centre, booking reference, departure and arrival
+  times, ticket type, fare, operator.
+- Rows that share a booking reference and traveller become one ticket (so returns are
+  priced correctly). Rows that can't be read are listed, never dropped silently.
+- Output: a prepared claim per delayed leg, plus `claims-report.csv` with what each
+  traveller is owed, the claim-by date (28 days), days left, the operator's claim
+  page, and a link to the Realtime Trains record as independent evidence.
+- The summary shows money recoverable now, money expiring in the next 7 days, and
+  money already lost past the 28-day window.
+
+### Auto-fill needs a signed-in session
+
+Avanti, GWR and most operators only show the claim form after you sign in to their
+Delay Repay account. On your own machine, run once per operator:
+
+```bash
+npm run dev -- login VT    # Avanti West Coast
+npm run dev -- login GW    # GWR
+```
+
+Sign in in the browser window, press Enter, and the session is saved under
+`data/sessions/` (gitignored). Auto mode then opens the claim form signed in.
+Field mapping (`formSelectors` in `operators.ts`) still has to be done per operator
+from inside a signed-in session.
+
 ## Phone app (mobile web dashboard)
 
 There's a mobile-first web front end so you can run everything from your phone — see your journeys, delays and estimated payouts, and prepare a claim with one tap. It installs to your home screen as a PWA.

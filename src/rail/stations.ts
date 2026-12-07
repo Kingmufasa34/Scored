@@ -43,6 +43,7 @@ export const STATIONS: Record<string, string> = {
   'birmingham moor street': 'BMO',
   'coventry': 'COV',
   'wolverhampton': 'WVH',
+  'telford central': 'TFC',
   'manchester piccadilly': 'MAN',
   'manchester victoria': 'MCV',
   'manchester oxford road': 'MCO',

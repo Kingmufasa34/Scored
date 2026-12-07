@@ -12,6 +12,17 @@ export interface PlaywrightOptions {
   autoConfirm?: boolean;
   /** Run with a visible browser so you can watch/intervene. Default false. */
   headed?: boolean;
+  /**
+   * Folder of saved sign-in sessions (one `<operator code>.json` per operator),
+   * created by `scored login <code>`. Avanti, GWR and most operators only show
+   * the claim form to a signed-in Delay Repay account.
+   */
+  sessionDir?: string;
+}
+
+/** Where the saved sign-in session for an operator lives. */
+export function sessionPath(sessionDir: string, operatorCode: string): string {
+  return path.join(sessionDir, `${operatorCode.toUpperCase()}.json`);
 }
 
 /**
@@ -49,7 +60,10 @@ export class PlaywrightSubmitter implements Submitter {
     const browser = await chromium.launch({ headless: !this.opts.headed });
 
     try {
-      const page = await browser.newPage();
+      const session = this.opts.sessionDir ? sessionPath(this.opts.sessionDir, claim.operator.code) : undefined;
+      const hasSession = session ? await fs.access(session).then(() => true, () => false) : false;
+      const context = await browser.newContext(hasSession ? { storageState: session } : {});
+      const page = await context.newPage();
       await page.goto(claim.operator.claimUrl, { waitUntil: 'domcontentloaded', timeout: 30_000 });
 
       const selectors = claim.operator.formSelectors;
@@ -88,7 +102,9 @@ export class PlaywrightSubmitter implements Submitter {
       const detail =
         filled > 0
           ? `Opened form and filled ${filled} field(s). Review the screenshot and submit manually (no submit selector / autoConfirm off).`
-          : 'Opened the claim form but no field selectors are configured for this operator yet. Add formSelectors in operators.ts.';
+          : !hasSession
+            ? `Opened the claim page but you're not signed in. Run \`scored login ${claim.operator.code}\` once, then try again.`
+            : 'Opened the claim form but no field selectors are configured for this operator yet. Add formSelectors in operators.ts.';
       return {
         ...claim,
         status: 'prepared',

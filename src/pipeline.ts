@@ -1,4 +1,4 @@
-import type { Claim } from './types.js';
+import type { Claim, Ticket } from './types.js';
 import { buildClaims } from './claim/builder.js';
 import type { Submitter } from './claim/submitter.js';
 import { parseTickets } from './email/parse.js';
@@ -32,7 +32,19 @@ export async function runPipeline(deps: PipelineDeps, opts: PipelineOptions): Pr
   const messages = await deps.email.fetchMessages(opts.maxMessages);
   const tickets = parseTickets(messages);
   log.info(`Parsed ${tickets.length} ticket(s) from ${messages.length} message(s).`);
+  const claims = await processTickets(deps, tickets, opts);
+  return { claims, scannedMessages: messages.length, ticketsParsed: tickets.length };
+}
 
+/**
+ * Tickets → delay checks → claims → prepare/submit. Shared by the Gmail flow
+ * and the business bookings import, which already has tickets in hand.
+ */
+export async function processTickets(
+  deps: Omit<PipelineDeps, 'email'>,
+  tickets: Ticket[],
+  opts: Pick<PipelineOptions, 'minDelayMinutes' | 'previewOnly'>,
+): Promise<Claim[]> {
   await deps.store.load();
   const claims: Claim[] = [];
 
@@ -63,5 +75,5 @@ export async function runPipeline(deps: PipelineDeps, opts: PipelineOptions): Pr
   }
 
   await deps.store.save();
-  return { claims, scannedMessages: messages.length, ticketsParsed: tickets.length };
+  return claims;
 }
