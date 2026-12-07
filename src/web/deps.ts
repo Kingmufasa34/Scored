@@ -5,11 +5,17 @@ import { GmailProvider } from '../email/gmail.js';
 import type { RailDataProvider } from '../rail/provider.js';
 import { RealtimeTrainsProvider } from '../rail/realtimeTrains.js';
 import { ClaimStore } from '../store/store.js';
-import { FixtureEmailProvider, FixtureRailProvider } from '../demo.js';
+import { FixtureBusinessRailProvider, samplePersonalBookingsCsv } from '../demo.js';
+import { importBookingsCsv } from '../bookings/csv.js';
+import { parseTickets } from '../email/parse.js';
+import type { Ticket } from '../types.js';
 import { gmailConnected, resolveRttCreds } from './connection.js';
 
 export interface WebDeps {
-  email: EmailProvider;
+  /** Where bookings come from: the inbox, or sample trips in sample-data mode. */
+  loadTickets(): Promise<Ticket[]>;
+  /** The connected inbox, when not in sample-data mode. */
+  email?: EmailProvider;
   rail: RailDataProvider;
   store: ClaimStore;
   /** True when we fell back to bundled sample data (not both accounts connected). */
@@ -47,16 +53,18 @@ export async function buildWebDeps(cfg: Config): Promise<WebDeps> {
   const rtt = await resolveRttCreds(cfg);
 
   if (gmail && rtt) {
+    const email = new GmailProvider(cfg.gmail);
     return {
-      email: new GmailProvider(cfg.gmail),
+      email,
+      loadTickets: async () => parseTickets(await email.fetchMessages(cfg.gmail.maxResults)),
       rail: new RealtimeTrainsProvider({ ...rtt, baseUrl: cfg.rtt.baseUrl }),
       store: new ClaimStore(cfg.dataDir),
       demo: false,
     };
   }
   return {
-    email: new FixtureEmailProvider(),
-    rail: new FixtureRailProvider(),
+    loadTickets: async () => importBookingsCsv(samplePersonalBookingsCsv(), 'sample-trips').tickets,
+    rail: new FixtureBusinessRailProvider(),
     store: new ClaimStore(`${cfg.dataDir}/demo`),
     demo: true,
   };

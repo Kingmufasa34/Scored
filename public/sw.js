@@ -1,7 +1,7 @@
 // Minimal service worker: caches the app shell so it opens fast and stays
 // installable. API responses are always fetched fresh (never cached).
-const CACHE = 'scored-shell-v1';
-const SHELL = ['/', '/index.html', '/styles.css', '/app.js', '/icon.svg', '/manifest.webmanifest'];
+const CACHE = 'repaid-shell-v1';
+const SHELL = ['/', '/index.html', '/styles.css', '/app.js', '/icon.svg', '/manifest.webmanifest', '/fonts/familjen-grotesk-latin-400-normal.woff2', '/fonts/familjen-grotesk-latin-600-normal.woff2', '/fonts/familjen-grotesk-latin-700-normal.woff2'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

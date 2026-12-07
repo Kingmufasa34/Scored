@@ -158,3 +158,62 @@ function hash(s: string): number {
   for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
   return h;
 }
+
+/**
+ * A personal sample of bookings for the app's sample-data mode: a few weeks of
+ * one person's trips, including one later today that hasn't arrived yet.
+ */
+export function samplePersonalBookingsCsv(now = new Date()): string {
+  const d = (daysAgo: number) => {
+    const x = new Date(now);
+    x.setUTCDate(x.getUTCDate() - daysAgo);
+    return `${String(x.getUTCDate()).padStart(2, '0')}/${String(x.getUTCMonth() + 1).padStart(2, '0')}/${x.getUTCFullYear()}`;
+  };
+  const later = (mins: number) => {
+    const x = new Date(now.getTime() + mins * 60_000);
+    return `${String(x.getUTCHours()).padStart(2, '0')}:${String(x.getUTCMinutes()).padStart(2, '0')}`;
+  };
+  return [
+    'Booking Reference,Travel Date,Origin,Destination,Departure Time,Arrival Time,Ticket Type,Fare,Operator',
+    `TL40211,${d(0)},London Euston,Birmingham New Street,${later(70)},${later(152)},Off-Peak Single,£41.20,Avanti West Coast`,
+    `TL39874,${d(1)},London Euston,Manchester Piccadilly,07:20,09:28,Anytime Return,£342.00,Avanti West Coast`,
+    `TL39874,${d(1)},Manchester Piccadilly,London Euston,17:55,20:07,Anytime Return,£342.00,Avanti West Coast`,
+    `TL39702,${d(3)},Birmingham New Street,Telford Central,08:35,09:16,Off-Peak Return,£16.80,West Midlands Railway`,
+    `TL39702,${d(3)},Telford Central,Birmingham New Street,17:10,17:52,Off-Peak Return,£16.80,West Midlands Railway`,
+    `TL39550,${d(6)},London Paddington,Bristol Temple Meads,08:30,10:05,Off-Peak Single,£68.40,GWR`,
+    `TL39318,${d(10)},London Kings Cross,York,06:30,08:21,Advance Single,£54.90,LNER`,
+    `TL39107,${d(13)},EUS,BHM,07:03,08:24,Anytime Return,£214.50,Avanti West Coast`,
+    `TL39107,${d(13)},BHM,EUS,17:50,19:14,Anytime Return,£214.50,Avanti West Coast`,
+  ].join('\n');
+}
+
+/**
+ * Sample-data stand-in for automatic claiming: "files" claims with operators
+ * the sample account is signed in to, and asks for a sign-in for the rest, so
+ * every state of the app can be seen without touching a real operator site.
+ */
+export class DemoAutoSubmitter {
+  readonly mode = 'auto' as const;
+  constructor(private readonly signedIn: string[] = ['VT', 'GW', 'GR']) {}
+  async submit(claim: import('./types.js').Claim): Promise<import('./types.js').Claim> {
+    const now = new Date().toISOString();
+    if (this.signedIn.includes(claim.operator.code)) {
+      return {
+        ...claim,
+        status: 'submitted',
+        updatedAt: now,
+        submission: { mode: 'auto', ok: true, detail: `Filed with ${claim.operator.name}.` },
+      };
+    }
+    return {
+      ...claim,
+      status: 'submit-failed',
+      updatedAt: now,
+      submission: {
+        mode: 'auto',
+        ok: false,
+        detail: `Sign in to ${claim.operator.name} once so this can be filed for you.`,
+      },
+    };
+  }
+}

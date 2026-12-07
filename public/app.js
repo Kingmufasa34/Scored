@@ -1,286 +1,507 @@
-'use strict';
-
+// Repaid — front end. Plain JS, no build step.
 const $ = (id) => document.getElementById(id);
-const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
-const DEMO_KEY = 'scored_demo_ok';
+const SAMPLE_KEY = 'repaid.sample';
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-let claims = [];
-let demoMode = true;
+let state = null;
+let auth = null;
+let firstPaint = true;
 
-async function api(path, opts) {
-  const res = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...opts });
-  if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
-    throw new Error(body.error || `Request failed (${res.status})`);
-  }
-  return res.json();
+// ── Data ──────────────────────────────────────────────────────────────────
+async function api(path, opts = {}) {
+  const res = await fetch(path, {
+    headers: { 'Content-Type': 'application/json' },
+    ...opts,
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  return data;
 }
 
-const money = (n) => (n === undefined || n === null ? '£—' : '£' + Number(n).toFixed(2));
-const claimable = (c) => c.status === 'eligible' || c.status === 'prepared' || c.status === 'submitted';
-
-function fmtDate(iso) {
-  const d = new Date(iso + 'T00:00:00');
-  if (isNaN(d)) return iso;
-  return d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
-}
-function esc(s) {
-  return String(s ?? '').replace(/[&<>"']/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
-}
-
-// ── Sign-in ──────────────────────────────────────────────────────────────
 async function boot() {
-  const params = new URLSearchParams(location.search);
-  if (params.get('error')) toast(decodeURIComponent(params.get('error')), true);
-  if (params.get('connected') === 'gmail') toast('Email connected ✓');
-  if (params.has('error') || params.has('connected')) history.replaceState({}, '', location.pathname);
-
-  let status;
-  try {
-    status = await api('/api/auth/status');
-  } catch {
-    status = { gmail: false, rtt: false, googleClientReady: false, connected: false };
-  }
-
-  const wantDemo = localStorage.getItem(DEMO_KEY) === '1';
-  if (status.connected || wantDemo) {
-    enterDash();
+  auth = await api('/api/auth/status').catch(() => ({ gmail: false, rtt: false, googleClientReady: false, connected: false }));
+  const wantsSample = localStorage.getItem(SAMPLE_KEY) === '1';
+  if (auth.connected || wantsSample) {
+    await showHome();
   } else {
-    renderSignin(status);
+    showWelcome();
   }
 }
 
-function renderSignin(status) {
-  $('signin').classList.remove('hidden');
-  $('dash').classList.add('hidden');
-  $('fab').classList.add('hidden');
-
-  setTick('gmail', status.gmail);
-  setTick('rtt', status.rtt);
-  $('connGmail').classList.toggle('done', status.gmail);
-  $('connRtt').classList.toggle('done', status.rtt);
-  $('enterBtn').disabled = !(status.gmail && status.rtt);
-
-  const gBtn = $('googleBtn');
-  const gNote = $('googleNote');
-  if (status.gmail) {
-    gBtn.textContent = 'Email connected ✓';
-    gBtn.disabled = true;
-  } else if (!status.googleClientReady) {
-    gBtn.disabled = true;
-    gNote.textContent =
-      'One-time setup: the person running Scored needs to add a Google OAuth client (GOOGLE_CLIENT_ID / SECRET or credentials.json). After that, this button just works.';
-    gNote.classList.remove('hidden');
-  }
-}
-
-function setTick(which, on) {
-  const el = document.querySelector(`[data-tick="${which}"]`);
-  if (el) { el.textContent = on ? '✓' : '○'; el.classList.toggle('on', on); }
+// ── Welcome ───────────────────────────────────────────────────────────────
+function showWelcome() {
+  $('home').hidden = true;
+  $('welcome').hidden = false;
+  $('stepEmail').classList.toggle('is-done', auth.gmail);
+  $('stepEmail').querySelector('.setup-done').hidden = !auth.gmail;
+  $('stepRtt').classList.toggle('is-done', auth.rtt);
+  $('stepRtt').querySelector('.setup-done').hidden = !auth.rtt;
+  $('googleNote').hidden = auth.googleClientReady || auth.gmail;
+  $('googleBtn').disabled = !auth.googleClientReady;
+  $('enterBtn').hidden = !auth.connected;
 }
 
 $('googleBtn').addEventListener('click', () => { location.href = '/auth/google'; });
-
 $('rttForm').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const btn = $('rttBtn');
-  btn.disabled = true; btn.textContent = 'Connecting…';
+  $('rttBtn').disabled = true;
   try {
-    await api('/api/settings/rtt', {
-      method: 'POST',
-      body: JSON.stringify({ username: $('rttUser').value.trim(), password: $('rttPass').value }),
+    await api('/api/settings/rtt', { method: 'POST', body: { username: $('rttUser').value.trim(), password: $('rttPass').value } });
+    auth = await api('/api/auth/status');
+    showWelcome();
+    toast('Realtime Trains connected.');
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    $('rttBtn').disabled = false;
+  }
+});
+$('enterBtn').addEventListener('click', () => { localStorage.removeItem(SAMPLE_KEY); showHome(); });
+$('demoBtn').addEventListener('click', () => { localStorage.setItem(SAMPLE_KEY, '1'); showHome(); });
+$('leaveSample').addEventListener('click', () => { localStorage.removeItem(SAMPLE_KEY); showWelcome(); });
+
+// ── Home ──────────────────────────────────────────────────────────────────
+async function showHome() {
+  $('welcome').hidden = true;
+  $('home').hidden = false;
+  await load();
+  setInterval(load, 60_000); // background checks run on the server; keep the view fresh
+}
+
+async function load() {
+  try {
+    state = await api('/api/state');
+    if (!state.lastRun) {
+      // Server is still on its first check.
+      $('watchLine').classList.add('is-checking');
+      setTimeout(load, 1500);
+      return;
+    }
+    render();
+  } catch (err) {
+    $('watchText').textContent = `Couldn't reach Repaid: ${err.message}`;
+  }
+}
+
+function render() {
+  document.querySelectorAll('[data-app-name]').forEach((el) => (el.textContent = state.appName));
+  document.title = state.appName;
+  $('sampleBanner').hidden = !state.demo;
+
+  // Total
+  const claimed = state.claims.filter((c) => c.state === 'claimed');
+  setTotal(state.summary.claimedGbp);
+  $('totalLabel').textContent =
+    claimed.length === 0
+      ? state.summary.waitingOnYouGbp > 0 ? `${money(state.summary.waitingOnYouGbp)} waiting to be claimed` : 'claimed back so far'
+      : `claimed back from ${claimed.length} late ${claimed.length === 1 ? 'train' : 'trains'}`;
+
+  // Watching line
+  $('watchLine').classList.toggle('is-checking', state.checking);
+  const n = state.bookingsWatched;
+  $('watchText').textContent = `Watching ${n} ${n === 1 ? 'booking' : 'bookings'}. Checked at ${clock(state.lastRun)}, next check ${clock(state.nextRun)}.`;
+
+  renderNeeds();
+  renderJourneys();
+  renderSettings();
+  firstPaint = false;
+}
+
+function setTotal(value) {
+  const paint = (v) => {
+    const [p, d] = v.toFixed(2).split('.');
+    $('totalAmount').querySelector('.pounds').textContent = `£${Number(p).toLocaleString('en-GB')}`;
+    $('totalAmount').querySelector('.pence').textContent = `.${d}`;
+  };
+  if (!firstPaint || reduceMotion || value === 0) return paint(value);
+  const start = performance.now();
+  const dur = 900;
+  const step = (t) => {
+    const k = Math.min(1, (t - start) / dur);
+    paint(value * (1 - Math.pow(1 - k, 3)));
+    if (k < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
+function renderNeeds() {
+  const pending = state.claims.filter((c) => c.state === 'needs-you' || c.state === 'owed');
+  $('needs').hidden = pending.length === 0;
+  // One card per train company: signing in once clears all of its claims.
+  const byOp = new Map();
+  for (const c of pending) byOp.set(c.operatorCode, [...(byOp.get(c.operatorCode) ?? []), c]);
+  $('needsList').innerHTML = '';
+  for (const [code, claims] of byOp) {
+    const total = claims.reduce((s, c) => s + (c.estimatedPayoutGbp ?? 0), 0);
+    const op = claims[0].operator;
+    const signIn = claims.some((c) => c.state === 'needs-you');
+    const li = document.createElement('li');
+    li.className = 'need';
+    const what =
+      claims.length === 1
+        ? `${money(total)} for ${shortName(claims[0].origin)} to ${shortName(claims[0].destination)} on ${day(claims[0].date)} is ready to file.`
+        : `${money(total)} across ${claims.length} late trains is ready to file.`;
+    li.innerHTML = `<div><h3>${signIn ? `Sign in to ${esc(op)}` : `Send ${claims.length === 1 ? 'this claim' : 'these claims'} to ${esc(op)}`}</h3><p>${esc(what)}</p></div>`;
+    const btn = document.createElement('button');
+    btn.className = 'btn btn-primary';
+    btn.type = 'button';
+    btn.textContent = signIn ? `Sign in to ${op}` : 'Send claim';
+    btn.addEventListener('click', () => (signIn ? signInTo(code, op, claims[0].claimUrl) : sendClaims(claims)));
+    li.append(btn);
+    $('needsList').append(li);
+  }
+}
+
+function renderJourneys() {
+  const groups = [
+    ['Today', (d) => d === 0],
+    ['Yesterday', (d) => d === 1],
+    ['This week', (d) => d >= 2 && d <= 6],
+    ['Earlier', (d) => d >= 7],
+  ];
+  const wrap = $('journeys');
+  wrap.innerHTML = '';
+  $('empty').hidden = state.claims.length > 0;
+  for (const [title, test] of groups) {
+    const items = state.claims.filter((c) => test(daysAgo(c.date)));
+    if (items.length === 0) continue;
+    const sec = document.createElement('section');
+    sec.innerHTML = `<h2 class="group-title">${title}</h2><ul class="jlist"></ul>`;
+    const ul = sec.querySelector('ul');
+    for (const c of items) {
+      const li = document.createElement('li');
+      li.innerHTML = rowHtml(c);
+      li.querySelector('button').addEventListener('click', () => openJourney(c.id));
+      ul.append(li);
+    }
+    wrap.append(sec);
+  }
+  // Lines need real widths, so draw them after layout.
+  requestAnimationFrame(() => {
+    document.querySelectorAll('.jline').forEach((svg) => {
+      const c = state.claims.find((x) => x.id === svg.dataset.id);
+      drawLine(svg, c, { height: 22, labels: false, animate: firstPaintLines });
     });
-    toast('Train data connected ✓');
-    const status = await api('/api/auth/status');
-    renderSignin(status);
-  } catch (err) {
-    toast(err.message, true);
-  } finally {
-    btn.disabled = false; btn.textContent = 'Connect';
-  }
-});
+    firstPaintLines = false;
+  });
+}
+let firstPaintLines = true;
 
-$('demoBtn').addEventListener('click', () => { localStorage.setItem(DEMO_KEY, '1'); enterDash(); });
-$('enterBtn').addEventListener('click', () => { localStorage.removeItem(DEMO_KEY); enterDash(); });
-
-$('menuBtn').addEventListener('click', async () => {
-  if (!confirm('Sign out and disconnect your accounts on this device?')) return;
-  try { await api('/api/auth/signout', { method: 'POST', body: '{}' }); } catch {}
-  localStorage.removeItem(DEMO_KEY);
-  location.href = '/';
-});
-
-// ── Dashboard / board ────────────────────────────────────────────────────
-function enterDash() {
-  $('signin').classList.add('hidden');
-  $('dash').classList.remove('hidden');
-  $('fab').classList.remove('hidden');
-  startClock();
-  loadBoard(false).then(() => loadBoard(true));
+function rowHtml(c) {
+  const right = {
+    claimed: `<span class="jmoney is-paid">${money(c.estimatedPayoutGbp)}</span>`,
+    'needs-you': `<span class="jmoney is-late">${money(c.estimatedPayoutGbp)}</span>`,
+    owed: `<span class="jmoney is-late">${money(c.estimatedPayoutGbp)}</span>`,
+    'too-late': `<span class="jmoney is-quiet">Too late to claim</span>`,
+    'on-time': `<span class="jmoney is-quiet">${c.delayMinutes > 0 ? `${c.delayMinutes} min late` : 'On time'}</span>`,
+    upcoming: `<span class="jmoney is-quiet">Due ${esc(c.bookedArrival ?? c.scheduledArrival ?? '')}</span>`,
+  }[c.state];
+  return `<button class="jrow" type="button" aria-label="${esc(`${c.origin} to ${c.destination}, ${day(c.date)}, ${stateText(c)}`)}">
+    <div class="jrow-top"><span class="jroute">${esc(shortName(c.origin))} to ${esc(shortName(c.destination))}</span>${right}</div>
+    <svg class="jline" data-id="${esc(c.id)}" aria-hidden="true"></svg>
+    <div class="jmeta"><span>${esc(day(c.date))}, ${esc(c.scheduledDeparture ?? '')}</span>${stateHtml(c)}</div>
+  </button>`;
 }
 
-async function loadBoard(rerun) {
-  const fab = $('fab');
-  fab.classList.add('spin-i');
-  try {
-    const state = rerun
-      ? await api('/api/refresh', { method: 'POST', body: '{}' })
-      : await api('/api/state');
-    demoMode = state.demo;
-    claims = state.claims || [];
-    renderHero(state.summary);
-    renderRows();
-    $('clkLabel').textContent = demoMode ? 'Sample' : 'Live';
-    $('heroSub').innerHTML = demoMode
-      ? `<b>${state.summary.eligible}</b> sample claims · connect your accounts for real ones`
-      : `<b>${state.summary.eligible}</b> claims ready · ${state.summary.total} journeys checked`;
-  } catch (err) {
-    $('board').innerHTML = `<div class="board-empty"><p>${esc(err.message)}</p></div>`;
-  } finally {
-    fab.classList.remove('spin-i');
+function stateText(c) {
+  const late = c.cancelled ? 'Cancelled' : `${c.delayMinutes} min late`;
+  switch (c.state) {
+    case 'claimed': return `${late}, claimed`;
+    case 'needs-you': return `${late}, needs you`;
+    case 'owed': return `${late}, ready to send`;
+    case 'too-late': return `${late}, claim window closed`;
+    case 'upcoming': return 'Checked after it arrives';
+    default: return c.delayMinutes > 0 ? `Under ${state.minDelayMinutes} min, nothing owed` : `Arrived ${c.actualArrival ?? c.bookedArrival ?? ''}`;
   }
 }
 
-function renderHero(summary) {
-  scramble($('heroAmt'), money(summary ? summary.totalPayoutGbp : 0));
+function stateHtml(c) {
+  const cls = c.state === 'claimed' ? 'is-paid' : c.state === 'needs-you' || c.state === 'owed' ? 'is-late' : '';
+  return `<span class="jstate ${c.cancelled && c.state !== 'upcoming' ? 'is-cancel' : cls}">${esc(stateText(c))}</span>`;
 }
 
-function statusCell(c) {
-  if (c.status === 'prepared' || c.status === 'submitted') return `<span class="flag ontime">Claimed</span><span class="due">${money(c.estimatedPayoutGbp)}</span>`;
-  if (c.cancelled) return `<span class="flag cancel">Cancelled</span><span class="due pulse">${money(c.estimatedPayoutGbp)}</span>`;
-  if (claimable(c)) return `<span class="flag delay">Delayed ${c.delayMinutes}'</span><span class="due pulse">${money(c.estimatedPayoutGbp)}</span>`;
-  if (c.delayMinutes > 0) return `<span class="flag delay">Delayed ${c.delayMinutes}'</span><span class="noclaim">no claim</span>`;
-  return `<span class="flag ontime">On time</span><span class="noclaim">—</span>`;
+// ── The line diagram ──────────────────────────────────────────────────────
+function mins(hhmm) {
+  if (!hhmm) return null;
+  const [h, m] = hhmm.split(':').map(Number);
+  return h * 60 + m;
 }
 
-function renderRows() {
-  const board = $('board');
-  if (!claims.length) {
-    board.innerHTML = `<div class="board-empty"><p>No journeys found yet. Tap “Check delays”. If you just connected, make sure your ticket emails are in your inbox.</p></div>`;
+function drawLine(svg, c, { height, labels, animate }) {
+  const W = Math.max(svg.clientWidth, 200);
+  const H = height;
+  const pad = 6;
+  const y = labels ? 34 : H / 2;
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+
+  const dep = mins(c.scheduledDeparture);
+  let arr = mins(c.bookedArrival ?? c.scheduledArrival);
+  let dur = dep !== null && arr !== null ? (arr - dep + 1440) % 1440 || 60 : 60;
+  const delay = c.cancelled ? 0 : c.delayMinutes;
+  const end = W - pad;
+  const xDue = delay > 0 ? pad + Math.min(Math.max(dur / (dur + delay), 0.25), (end - pad - 22) / (end - pad)) * (end - pad) : end;
+
+  const parts = [];
+  if (c.state === 'upcoming') {
+    parts.push(`<line class="ln-track is-ahead" x1="${pad}" y1="${y}" x2="${end}" y2="${y}"/>`);
+    parts.push(`<circle class="ln-start" cx="${pad}" cy="${y}" r="4.5"/>`);
+    parts.push(`<circle class="ln-due" cx="${end}" cy="${y}" r="4.5"/>`);
+    if (labels) {
+      parts.push(text(pad, y + 26, `Leaves ${c.scheduledDeparture ?? ''}`, 'start', 'is-strong'));
+      parts.push(text(end, y + 26, `Due ${c.bookedArrival ?? c.scheduledArrival ?? ''}`, 'end'));
+    }
+  } else if (c.cancelled) {
+    const x = end - 8;
+    parts.push(`<line class="ln-track" x1="${pad}" y1="${y}" x2="${x - 10}" y2="${y}"/>`);
+    parts.push(`<circle class="ln-start" cx="${pad}" cy="${y}" r="4.5"/>`);
+    parts.push(`<path class="ln-cancel" d="M${x - 5} ${y - 5}l10 10M${x + 5} ${y - 5}l-10 10"/>`);
+    if (labels) {
+      parts.push(text(pad, y + 26, `Booked ${c.scheduledDeparture ?? ''}`, 'start', 'is-strong'));
+      parts.push(text(end, y + 26, 'Cancelled', 'end', 'is-cancel'));
+      parts.push(text(end, y - 16, `Due ${c.bookedArrival ?? ''}`, 'end'));
+    }
+  } else {
+    parts.push(`<line class="ln-track" x1="${pad}" y1="${y}" x2="${xDue}" y2="${y}"/>`);
+    parts.push(`<circle class="ln-start" cx="${pad}" cy="${y}" r="4.5"/>`);
+    if (delay > 0) {
+      const len = end - xDue;
+      parts.push(`<line class="ln-late${animate && !reduceMotion ? ' draw' : ''}" style="--len:${len}" x1="${xDue}" y1="${y}" x2="${end}" y2="${y}"/>`);
+      parts.push(`<circle class="ln-due" cx="${xDue}" cy="${y}" r="4"/>`);
+      parts.push(`<circle class="ln-end is-late${animate && !reduceMotion ? ' draw' : ''}" cx="${end}" cy="${y}" r="5.5"/>`);
+    } else {
+      parts.push(`<circle class="ln-end" cx="${end}" cy="${y}" r="5"/>`);
+    }
+    if (labels) {
+      parts.push(text(pad, y + 26, `Left ${c.scheduledDeparture ?? ''}`, 'start', 'is-strong'));
+      if (delay > 0) {
+        parts.push(text(xDue, y - 16, `Due ${c.bookedArrival ?? ''}`, xDue > W * 0.7 ? 'end' : 'middle'));
+        parts.push(text(end, y + 26, `Arrived ${c.actualArrival ?? ''}`, 'end', 'is-late'));
+        parts.push(text(end, y - 16, `+${delay} min`, 'end', 'is-late'));
+      } else {
+        parts.push(text(end, y + 26, `Arrived ${c.actualArrival ?? c.bookedArrival ?? ''}`, 'end', 'is-strong'));
+      }
+    }
+  }
+  svg.innerHTML = parts.join('');
+}
+
+function text(x, y, s, anchor, cls = '') {
+  return `<text class="d-label ${cls}" x="${x}" y="${y}" text-anchor="${anchor}">${esc(s)}</text>`;
+}
+
+// ── Journey sheet ─────────────────────────────────────────────────────────
+function openJourney(id) {
+  const c = state.claims.find((x) => x.id === id);
+  if (!c) return;
+  const late = c.cancelled ? 'Cancelled' : `${c.delayMinutes} minutes late`;
+  const owedish = ['claimed', 'needs-you', 'owed', 'too-late'].includes(c.state);
+
+  const moneyBox = owedish
+    ? `<div class="d-money"><strong>${money(c.estimatedPayoutGbp)}</strong><p>${esc(bandText(c))}</p></div>`
+    : '';
+
+  const steps = owedish
+    ? `<ol class="steps" aria-label="Claim progress">
+        <li class="is-done"><b>${c.cancelled ? 'Cancellation confirmed' : 'Delay confirmed'}</b><span>${esc(
+          c.cancelled
+            ? `The ${c.scheduledDeparture ?? ''} to ${c.destination} was cancelled, from the live train record.`
+            : `${late} into ${c.destination}, from the live train record.`,
+        )}</span></li>
+        ${
+          c.state === 'claimed'
+            ? `<li class="is-done"><b>Claim filed</b><span>${esc(c.submissionDetail ?? `Filed with ${c.operator}.`)}</span></li>`
+            : c.state === 'too-late'
+              ? `<li class="is-stuck"><b>Claim window closed</b><span>Claims had to reach ${esc(c.operator)} by ${esc(longDay(c.claimBy))}.</span></li>`
+              : `<li class="is-stuck"><b>Waiting to file</b><span>${esc(c.state === 'needs-you' ? c.submissionDetail ?? `Sign in to ${c.operator} so this can be filed.` : 'Ready to send. Turn on "File claims for me" to send these automatically.')}</span></li>`
+        }
+        <li><b>${esc(c.operator)} reviews it</b><span>You'll hear from them by email.</span></li>
+        <li><b>Money arrives</b><span>Paid the way you chose when the claim was set up.</span></li>
+      </ol>`
+    : `<p class="sheet-sub" style="margin-top:18px">${esc(
+        c.state === 'upcoming'
+          ? `Repaid checks this train 20 minutes after it's due, and claims automatically if it's ${state.minDelayMinutes} minutes or more late.`
+          : c.delayMinutes > 0
+            ? `${c.delayMinutes} minutes late. Delay Repay starts at ${state.minDelayMinutes} minutes, so nothing is owed.`
+            : 'On time, so nothing is owed.',
+      )}</p>`;
+
+  const action =
+    c.state === 'needs-you'
+      ? `<button class="btn btn-primary btn-wide" id="dAction" type="button">Sign in to ${esc(c.operator)}</button>`
+      : c.state === 'owed'
+        ? `<button class="btn btn-primary btn-wide" id="dAction" type="button">Send claim to ${esc(c.operator)}</button>`
+        : '';
+  const formLink =
+    owedish && c.claimUrl ? `<a class="btn btn-quiet btn-wide" href="${esc(c.claimUrl)}" target="_blank" rel="noopener">Open ${esc(c.operator)} claim page</a>` : '';
+
+  $('sheetBody').innerHTML = `
+    <h2 class="sheet-title" id="sheetTitle">${esc(c.origin)} to ${esc(c.destination)}</h2>
+    <p class="sheet-sub">${esc(longDay(c.date))}, ${esc(c.operator)}</p>
+    <svg class="d-line" id="dLine" aria-label="${esc(stateText(c))}"></svg>
+    ${moneyBox}
+    ${steps}
+    ${c.evidenceUrl && c.state !== 'upcoming' ? `<a class="d-evidence" href="${esc(c.evidenceUrl)}" target="_blank" rel="noopener">See this train on Realtime Trains</a>` : ''}
+    <dl class="facts">
+      <div><dt>Booking reference</dt><dd>${esc(c.bookingReference ?? 'Not found')}</dd></div>
+      <div><dt>Ticket</dt><dd>${esc(cap(c.ticketType))}</dd></div>
+      <div><dt>Fare paid</dt><dd>${c.fareGbp !== undefined ? money(c.fareGbp) : 'Not found'}</dd></div>
+      <div><dt>Claim by</dt><dd>${esc(longDay(c.claimBy))}</dd></div>
+    </dl>
+    ${action || formLink ? `<div class="d-actions">${action}${formLink}</div>` : ''}`;
+
+  openSheet('sheet');
+  requestAnimationFrame(() => drawLine($('dLine'), c, { height: 76, labels: true, animate: false }));
+  const btn = $('dAction');
+  if (btn) btn.addEventListener('click', () => (c.state === 'needs-you' ? signInTo(c.operatorCode, c.operator, c.claimUrl) : sendClaims([c])));
+}
+
+function bandText(c) {
+  const band = c.bandLabel ? c.bandLabel.replace(/\s*\((.*)\)/, ': $1') : '';
+  return `${band ? band + '. ' : ''}${c.operator}'s ${c.scheme} scheme.`;
+}
+
+// ── Actions ───────────────────────────────────────────────────────────────
+function signInTo(code, name, url) {
+  if (state.demo) {
+    toast(`With your own account, this opens ${name}'s Delay Repay sign-in.`);
     return;
   }
-  board.innerHTML = claims.map((c) => `
-    <div class="row" data-id="${esc(c.id)}">
-      <div class="time">${esc(c.scheduledDeparture || '—')}<small>${esc(fmtDate(c.date).replace(/^\w+,?\s*/, ''))}</small></div>
-      <div class="dest">
-        <div class="to">${esc(c.destination)}</div>
-        <div class="frm">from ${esc(c.origin)}${c.serviceUid ? ' · ' + esc(c.serviceUid) : ''}</div>
-        <div class="op">${esc(c.operator)}</div>
-      </div>
-      <div class="status">${statusCell(c)}</div>
-    </div>`).join('');
-  document.querySelectorAll('.row').forEach((el) => el.addEventListener('click', () => openTicket(el.dataset.id)));
+  if (url) window.open(url, '_blank', 'noopener');
+  toast(`After signing in, run "npm run dev -- login ${code}" on the computer running Repaid to save it.`);
 }
 
-function openTicket(id) {
-  const c = claims.find((x) => x.id === id);
-  if (!c) return;
-  const isC = claimable(c);
-  const f = c.fields || {};
-  const rows = [
-    ['Route', (c.originCrs || c.origin) + ' → ' + (c.destinationCrs || c.destination), false, true],
-    ['Date', fmtDate(c.date)],
-    ['Departed', f.scheduledDeparture || c.scheduledDeparture],
-    ['Booked arr.', c.bookedArrival],
-    ['Actual arr.', c.cancelled ? 'CANCELLED' : c.actualArrival, true],
-    ['Delay', c.cancelled ? 'Cancelled' : c.delayMinutes + ' min', true],
-    ['Ticket', c.ticketType],
-    ['Fare paid', f.fare ? '£' + f.fare : null],
-    ['Booking ref', c.bookingReference],
-    ['Scheme', c.scheme],
-  ].filter((r) => r[1]);
-
-  $('tkBody').innerHTML = `
-    <div class="tk-head"><span class="tk-title">Delay Repay Claim</span><span class="tk-op">${esc(c.operator)}</span></div>
-    <div class="tk-route">${esc(c.origin)} → ${esc(c.destination)}</div>
-    <div class="tk-sub">${isC ? (c.status === 'prepared' ? 'Prepared · ' : 'Estimated ') + money(c.estimatedPayoutGbp) + (c.bandLabel ? ' · ' + esc(c.bandLabel) : '') : esc(c.reason || 'Not claimable')}</div>
-    <div class="tk-grid">
-      ${rows.map((r) => `<div class="cell ${r[3] ? 'full' : ''}"><div class="k">${esc(r[0])}</div><div class="v ${r[2] ? 'hi' : ''}">${esc(String(r[1]))}</div></div>`).join('')}
-    </div>
-    <div class="perf"></div>
-    <div class="tk-actions">
-      ${isC && c.status !== 'prepared' && c.status !== 'submitted' ? `<button class="tk-btn" id="prep">${icoEdit()} Prepare claim</button>` : ''}
-      ${c.status === 'prepared' || c.status === 'submitted' ? `<button class="tk-btn done" disabled>${icoCheck()} Claim prepared</button>` : ''}
-      ${c.claimUrl ? `<a class="tk-btn ghost" href="${esc(c.claimUrl)}" target="_blank" rel="noopener">${icoLink()} Open ${esc(c.operator)} form</a>` : ''}
-    </div>
-    ${isC ? `<p class="tk-note">Every field is filled from your ticket and the live train record. Review, then submit on the operator’s form — you confirm before anything is sent.</p>` : ''}
-  `;
-  const prep = $('prep');
-  if (prep) prep.addEventListener('click', () => prepare(c.id, prep));
-  showTicket(true);
-}
-
-async function prepare(id, btn) {
-  btn.disabled = true; btn.textContent = 'Preparing…';
-  try {
-    const r = await api(`/api/claims/${id}/prepare`, { method: 'POST', body: '{}' });
-    const i = claims.findIndex((x) => x.id === id);
-    if (i >= 0 && r.claim) claims[i] = r.claim;
-    showTicket(false);
-    renderRows();
-    renderHero(summaryOf(claims));
-    toast('Claim prepared & pre-filled ✓');
-  } catch (err) {
-    toast(err.message, true);
-    btn.disabled = false; btn.textContent = 'Prepare claim';
+async function sendClaims(claims) {
+  if (state.demo) {
+    toast('Sample trips can\'t be sent. Connect your own account to file real claims.');
+    return;
   }
+  for (const c of claims) {
+    try {
+      await api(`/api/claims/${encodeURIComponent(c.id)}/submit`, { method: 'POST', body: { confirm: true } });
+    } catch (err) {
+      toast(err.message);
+    }
+  }
+  await load();
 }
 
-function summaryOf(list) {
-  const total = list.filter(claimable).reduce((s, c) => s + (c.estimatedPayoutGbp || 0), 0);
-  return { totalPayoutGbp: Math.round(total * 100) / 100 };
+// ── Settings ──────────────────────────────────────────────────────────────
+function renderSettings() {
+  $('autoClaim').setAttribute('aria-checked', String(state.settings.autoClaim));
+  document.querySelectorAll('#interval button').forEach((b) => {
+    b.setAttribute('aria-checked', String(Number(b.dataset.min) === state.settings.checkEveryMinutes));
+  });
+  $('companies').innerHTML = '';
+  for (const t of state.trainCompanies) {
+    const li = document.createElement('li');
+    li.innerHTML = `<span>${esc(t.name)}</span>`;
+    if (t.signedIn) {
+      li.insertAdjacentHTML('beforeend', '<span class="ok">Signed in</span>');
+    } else {
+      const b = document.createElement('button');
+      b.className = 'btn btn-quiet';
+      b.type = 'button';
+      b.textContent = 'Sign in';
+      const any = state.claims.find((c) => c.operatorCode === t.code);
+      b.addEventListener('click', () => signInTo(t.code, t.name, any?.claimUrl));
+      li.append(b);
+    }
+    $('companies').append(li);
+  }
+  $('accounts').innerHTML = `
+    <li><span>Email</span>${state.demo ? '<span>Sample trips</span>' : '<span class="ok">Connected</span>'}</li>
+    <li><span>Realtime Trains</span>${state.demo ? '<span>Sample trips</span>' : '<span class="ok">Connected</span>'}</li>`;
 }
 
-function showTicket(on) {
-  $('backdrop').classList.toggle('show', on);
-  $('ticket').classList.toggle('show', on);
-}
-$('backdrop').addEventListener('click', () => showTicket(false));
-$('fab').addEventListener('click', () => loadBoard(true));
+$('settingsBtn').addEventListener('click', () => openSheet('settings'));
+$('autoClaim').addEventListener('click', async () => {
+  const on = $('autoClaim').getAttribute('aria-checked') !== 'true';
+  $('autoClaim').setAttribute('aria-checked', String(on));
+  state = await api('/api/settings', { method: 'POST', body: { autoClaim: on } });
+  render();
+  toast(on ? 'Claims will be filed for you.' : 'Claims will wait for you to send them.');
+});
+$('interval').addEventListener('click', async (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  state = await api('/api/settings', { method: 'POST', body: { checkEveryMinutes: Number(b.dataset.min) } });
+  render();
+});
+$('signOut').addEventListener('click', async () => {
+  if (state.demo) {
+    localStorage.removeItem(SAMPLE_KEY);
+    location.reload();
+    return;
+  }
+  await api('/api/auth/signout', { method: 'POST' }).catch(() => {});
+  localStorage.removeItem(SAMPLE_KEY);
+  location.reload();
+});
 
-// ── bits ─────────────────────────────────────────────────────────────────
-let tId;
-function toast(msg, err) {
+// ── Sheets ────────────────────────────────────────────────────────────────
+let openId = null;
+let lastFocus = null;
+function openSheet(id) {
+  lastFocus = document.activeElement;
+  openId = id;
+  const el = $(id);
+  $('backdrop').hidden = false;
+  el.hidden = false;
+  el.classList.add('is-closed');
+  requestAnimationFrame(() => {
+    el.classList.remove('is-closed');
+    el.querySelector('h2')?.setAttribute('tabindex', '-1');
+    el.querySelector('h2')?.focus({ preventScroll: true });
+  });
+}
+function closeSheet() {
+  if (!openId) return;
+  const el = $(openId);
+  el.classList.add('is-closed');
+  $('backdrop').hidden = true;
+  setTimeout(() => { el.hidden = true; }, reduceMotion ? 0 : 300);
+  openId = null;
+  lastFocus?.focus?.();
+}
+$('backdrop').addEventListener('click', closeSheet);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSheet(); });
+
+// ── Helpers ───────────────────────────────────────────────────────────────
+function money(v) {
+  return v === undefined || v === null ? '£–' : `£${Number(v).toFixed(2)}`;
+}
+function clock(iso) {
+  return iso ? new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : '–';
+}
+function daysAgo(isoDate) {
+  const today = new Date();
+  const t = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
+  return Math.round((t - Date.parse(`${isoDate}T00:00:00Z`)) / 86_400_000);
+}
+function day(isoDate) {
+  return new Date(`${isoDate}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+}
+function longDay(isoDate) {
+  return new Date(`${isoDate}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+}
+function shortName(name) {
+  return name.replace(/^London (?=Euston|Paddington|Kings Cross|Waterloo|Victoria|Marylebone|Liverpool Street|St Pancras)/, '');
+}
+function cap(s) {
+  return s ? s[0].toUpperCase() + s.slice(1) : '';
+}
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
+}
+let toastTimer;
+function toast(msg) {
   const t = $('toast');
-  t.innerHTML = (err ? '' : icoCheck()) + esc(msg);
-  t.classList.toggle('err', !!err);
-  t.classList.add('show');
-  clearTimeout(tId);
-  tId = setTimeout(() => t.classList.remove('show'), 3000);
+  t.textContent = msg;
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (t.hidden = true), 3800);
 }
-
-function scramble(el, target) {
-  if (reduce) { el.textContent = target; return; }
-  const digits = '0123456789';
-  let frame = 0; const total = 16;
-  clearInterval(el._t);
-  el._t = setInterval(() => {
-    frame++;
-    el.textContent = target.split('').map((ch, i) => {
-      if (ch === '£' || ch === '.' || ch === '—') return ch;
-      if (frame > total - i * 1.5) return ch;
-      return digits[Math.floor(Math.random() * 10)];
-    }).join('');
-    if (frame >= total + target.length) { clearInterval(el._t); el.textContent = target; }
-  }, 34);
-}
-
-let clockStarted = false;
-function startClock() {
-  if (clockStarted) return;
-  clockStarted = true;
-  const tick = () => {
-    const d = new Date();
-    const p = (n) => String(n).padStart(2, '0');
-    $('clk').textContent = `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
-  };
-  setInterval(tick, 1000); tick();
-}
-
-const icoEdit = () => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>';
-const icoLink = () => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7"/><path d="M8 7h9v9"/></svg>';
-const icoCheck = () => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>';
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
-
 boot();

@@ -9,6 +9,8 @@ interface Record_ {
   payoutGbp?: number;
   route: string;
   date: string;
+  /** Last submission outcome, so the app can show it across restarts. */
+  detail?: string;
 }
 
 /**
@@ -46,7 +48,13 @@ export class ClaimStore {
       payoutGbp: claim.estimatedPayoutGbp,
       route: `${claim.delay.journey.originName} → ${claim.delay.journey.destinationName}`,
       date: claim.delay.journey.date,
+      detail: claim.submission?.detail ?? claim.reason,
     });
+  }
+
+  /** The stored record for a claim, if it was processed before. */
+  get(id: string): Record_ | undefined {
+    return this.data.get(id);
   }
 
   async save(): Promise<void> {
