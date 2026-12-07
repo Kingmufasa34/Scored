@@ -78,8 +78,8 @@ main { max-width: 520px; margin: 0 auto; padding: calc(env(safe-area-inset-top) 
 .setup-step.is-done .btn, .setup-step.is-done form, .setup-step.is-done .note { display: none; }
 .note { font-size: 14px; color: var(--slate); background: var(--surface); border-radius: var(--radius-sm); padding: 10px 12px; margin: 12px 0 0 !important; }
 .rtt-form { display: grid; gap: 10px; }
-.field { display: grid; gap: 4px; font-size: 14px; color: var(--slate); }
-.field input { font: inherit; font-size: 16px; color: var(--ink); background: var(--surface); border: 1.5px solid var(--rule); border-radius: var(--radius-sm); min-height: 48px; padding: 0 14px; }
+.field { display: grid; gap: 4px; font-size: 14px; color: var(--slate); min-width: 0; }
+.field input { width: 100%; min-width: 0; font: inherit; font-size: 16px; color: var(--ink); background: var(--surface); border: 1.5px solid var(--rule); border-radius: var(--radius-sm); min-height: 48px; padding: 0 14px; }
 .field input:focus { outline: none; border-color: var(--ink); }
 .welcome-foot { display: grid; gap: 8px; justify-items: center; margin-top: 4px; }
 
@@ -191,6 +191,18 @@ main { max-width: 520px; margin: 0 auto; padding: calc(env(safe-area-inset-top) 
 .ok { color: var(--paid); font-weight: 600; font-size: 14.5px; }
 .companies .btn { min-height: 38px; padding: 0 16px; font-size: 14.5px; }
 #signOut { margin-top: 16px; }
+
+/* Payout choice */
+.payout { border: 0; margin: 6px 0 0; padding: 0; display: grid; gap: 8px; }
+.payout legend { font-size: 14px; color: var(--slate); margin-bottom: 6px; padding: 0; }
+.choice { display: flex; align-items: center; gap: 10px; min-height: 44px; background: var(--surface); border-radius: var(--radius-sm); padding: 0 14px; box-shadow: inset 0 0 0 1.5px var(--rule); cursor: pointer; }
+.choice:has(input:checked) { box-shadow: inset 0 0 0 2px var(--ink); font-weight: 600; }
+.choice input { accent-color: var(--ink); width: 18px; height: 18px; margin: 0; }
+.bank { display: grid; gap: 10px; margin-top: 4px; }
+.bank-row { display: grid; grid-template-columns: 1fr 1.3fr; gap: 10px; }
+.setting-form { margin: 8px 0 8px; }
+.muted { color: var(--slate); font-size: 14.5px; text-align: right; }
+.link-btn { background: none; border: 0; padding: 0; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; font-size: 15px; }
 
 /* Toast */
 .toast { position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 24px); transform: translateX(-50%); z-index: 20; background: var(--ink); color: var(--surface); padding: 12px 18px; border-radius: 14px; font-size: 15px; max-width: calc(100vw - 40px); }

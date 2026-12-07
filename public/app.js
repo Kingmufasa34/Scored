@@ -5,6 +5,7 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 let state = null;
 let auth = null;
+let account = { hasDefaultLogin: false };
 let firstPaint = true;
 
 // ── Data ──────────────────────────────────────────────────────────────────
@@ -21,6 +22,7 @@ async function api(path, opts = {}) {
 
 async function boot() {
   auth = await api('/api/auth/status').catch(() => ({ gmail: false, rtt: false, googleClientReady: false, connected: false }));
+  account = await api('/api/account').catch(() => account);
   const wantsSample = localStorage.getItem(SAMPLE_KEY) === '1';
   if (auth.connected || wantsSample) {
     await showHome();
@@ -39,8 +41,37 @@ function showWelcome() {
   $('stepRtt').querySelector('.setup-done').hidden = !auth.rtt;
   $('googleNote').hidden = auth.googleClientReady || auth.gmail;
   $('googleBtn').disabled = !auth.googleClientReady;
+  $('stepFile').classList.toggle('is-done', account.hasDefaultLogin);
+  $('stepFile').querySelector('.setup-done').hidden = !account.hasDefaultLogin;
   $('enterBtn').hidden = !auth.connected;
 }
+
+document.querySelectorAll('input[name="payout"]').forEach((r) =>
+  r.addEventListener('change', () => { $('bankFields').hidden = r.value !== 'bank' || !r.checked; }),
+);
+
+$('loginForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('loginBtn').disabled = true;
+  try {
+    const method = document.querySelector('input[name="payout"]:checked').value;
+    if (method === 'bank') {
+      await api('/api/payout', { method: 'POST', body: { method, accountName: $('bankName').value, sortCode: $('bankSort').value, accountNumber: $('bankAcc').value } });
+    } else {
+      await api('/api/payout', { method: 'POST', body: { method } });
+    }
+    await api('/api/train-login', { method: 'POST', body: { email: $('loginEmail').value, password: $('loginPass').value } });
+    $('loginPass').value = '';
+    $('bankAcc').value = '';
+    account = await api('/api/account');
+    showWelcome();
+    toast('Saved. Repaid will sign in and file for you.');
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    $('loginBtn').disabled = false;
+  }
+});
 
 $('googleBtn').addEventListener('click', () => { location.href = '/auth/google'; });
 $('rttForm').addEventListener('submit', async (e) => {
@@ -128,29 +159,67 @@ function setTotal(value) {
 function renderNeeds() {
   const pending = state.claims.filter((c) => c.state === 'needs-you' || c.state === 'owed');
   $('needs').hidden = pending.length === 0;
-  // One card per train company: signing in once clears all of its claims.
-  const byOp = new Map();
-  for (const c of pending) byOp.set(c.operatorCode, [...(byOp.get(c.operatorCode) ?? []), c]);
+  // One card per train company and reason: one action clears all of them.
+  const groups = new Map();
+  for (const c of pending) {
+    const key = `${c.operatorCode}|${c.state === 'owed' ? 'owed' : c.stopCode ?? 'other'}`;
+    groups.set(key, [...(groups.get(key) ?? []), c]);
+  }
   $('needsList').innerHTML = '';
-  for (const [code, claims] of byOp) {
+  for (const [key, claims] of groups) {
+    const code = key.split('|')[1];
+    const first = claims[0];
+    const op = first.operator;
     const total = claims.reduce((s, c) => s + (c.estimatedPayoutGbp ?? 0), 0);
-    const op = claims[0].operator;
-    const signIn = claims.some((c) => c.state === 'needs-you');
-    const li = document.createElement('li');
-    li.className = 'need';
     const what =
       claims.length === 1
-        ? `${money(total)} for ${shortName(claims[0].origin)} to ${shortName(claims[0].destination)} on ${day(claims[0].date)} is ready to file.`
-        : `${money(total)} across ${claims.length} late trains is ready to file.`;
-    li.innerHTML = `<div><h3>${signIn ? `Sign in to ${esc(op)}` : `Send ${claims.length === 1 ? 'this claim' : 'these claims'} to ${esc(op)}`}</h3><p>${esc(what)}</p></div>`;
+        ? `${money(total)} for ${shortName(first.origin)} to ${shortName(first.destination)} on ${day(first.date)}.`
+        : `${money(total)} across ${claims.length} late trains.`;
+    const card = needCopy(code, op, first);
+    const li = document.createElement('li');
+    li.className = 'need';
+    li.innerHTML = `<div><h3>${esc(card.title)}</h3><p>${esc(what)} ${esc(card.body)}</p></div>`;
     const btn = document.createElement('button');
     btn.className = 'btn btn-primary';
     btn.type = 'button';
-    btn.textContent = signIn ? `Sign in to ${op}` : 'Send claim';
-    btn.addEventListener('click', () => (signIn ? signInTo(code, op, claims[0].claimUrl) : sendClaims(claims)));
+    btn.textContent = card.button;
+    btn.addEventListener('click', card.action);
     li.append(btn);
     $('needsList').append(li);
   }
+}
+
+function needCopy(code, op, c) {
+  switch (code) {
+    case 'no-login':
+      return { title: 'Add your train company login', body: 'Repaid needs it once to sign in and file for you.', button: 'Add login', action: openLoginForm };
+    case 'login-failed':
+      return { title: `Update your ${op} login`, body: `${op} didn't accept the saved login.`, button: 'Update login', action: openLoginForm };
+    case 'human-check':
+      return { title: `${op} wants to check it's a person`, body: 'Repaid tries again at the next check.', button: 'Try again now', action: checkNow };
+    case 'not-supported':
+      return { title: `Send to ${op} yourself`, body: `Repaid can't file with ${op} by itself yet. Every detail is ready.`, button: 'See the details', action: () => openJourney(c.id) };
+    case 'owed':
+      return { title: `Send to ${op}`, body: 'Ready to send.', button: 'Send claim', action: () => sendClaims([c]) };
+    default:
+      return { title: `Couldn't file with ${op}`, body: c.submissionDetail ?? '', button: 'Try again now', action: checkNow };
+  }
+}
+
+function openLoginForm() {
+  openSheet('settings');
+  $('settingsLoginForm').hidden = false;
+  setTimeout(() => $('sLoginEmail').focus(), 350);
+}
+
+async function checkNow() {
+  if (state.demo) {
+    toast("Sample trips don't file real claims.");
+    return;
+  }
+  $('watchLine').classList.add('is-checking');
+  state = await api('/api/refresh', { method: 'POST' }).catch((err) => (toast(err.message), state));
+  render();
 }
 
 function renderJourneys() {
@@ -313,7 +382,7 @@ function openJourney(id) {
             ? `<li class="is-done"><b>Claim filed</b><span>${esc(c.submissionDetail ?? `Filed with ${c.operator}.`)}</span></li>`
             : c.state === 'too-late'
               ? `<li class="is-stuck"><b>Claim window closed</b><span>Claims had to reach ${esc(c.operator)} by ${esc(longDay(c.claimBy))}.</span></li>`
-              : `<li class="is-stuck"><b>Waiting to file</b><span>${esc(c.state === 'needs-you' ? c.submissionDetail ?? `Sign in to ${c.operator} so this can be filed.` : 'Ready to send. Turn on "File claims for me" to send these automatically.')}</span></li>`
+              : `<li class="is-stuck"><b>Waiting to file</b><span>${esc(c.state === 'needs-you' ? c.submissionDetail ?? `Repaid couldn't file this yet.` : 'Ready to send. Turn on "File claims for me" to send these automatically.')}</span></li>`
         }
         <li><b>${esc(c.operator)} reviews it</b><span>You'll hear from them by email.</span></li>
         <li><b>Money arrives</b><span>Paid the way you chose when the claim was set up.</span></li>
@@ -326,12 +395,11 @@ function openJourney(id) {
             : 'On time, so nothing is owed.',
       )}</p>`;
 
+  const card = c.state === 'needs-you' || c.state === 'owed' ? needCopy(c.state === 'owed' ? 'owed' : c.stopCode, c.operator, c) : null;
   const action =
-    c.state === 'needs-you'
-      ? `<button class="btn btn-primary btn-wide" id="dAction" type="button">Sign in to ${esc(c.operator)}</button>`
-      : c.state === 'owed'
-        ? `<button class="btn btn-primary btn-wide" id="dAction" type="button">Send claim to ${esc(c.operator)}</button>`
-        : '';
+    card && c.stopCode !== 'not-supported'
+      ? `<button class="btn btn-primary btn-wide" id="dAction" type="button">${esc(card.button)}</button>`
+      : '';
   const formLink =
     owedish && c.claimUrl ? `<a class="btn btn-quiet btn-wide" href="${esc(c.claimUrl)}" target="_blank" rel="noopener">Open ${esc(c.operator)} claim page</a>` : '';
 
@@ -353,7 +421,7 @@ function openJourney(id) {
   openSheet('sheet');
   requestAnimationFrame(() => drawLine($('dLine'), c, { height: 76, labels: true, animate: false }));
   const btn = $('dAction');
-  if (btn) btn.addEventListener('click', () => (c.state === 'needs-you' ? signInTo(c.operatorCode, c.operator, c.claimUrl) : sendClaims([c])));
+  if (btn && card) btn.addEventListener('click', () => { closeSheet(); setTimeout(card.action, 320); });
 }
 
 function bandText(c) {
@@ -362,15 +430,6 @@ function bandText(c) {
 }
 
 // ── Actions ───────────────────────────────────────────────────────────────
-function signInTo(code, name, url) {
-  if (state.demo) {
-    toast(`With your own account, this opens ${name}'s Delay Repay sign-in.`);
-    return;
-  }
-  if (url) window.open(url, '_blank', 'noopener');
-  toast(`After signing in, run "npm run dev -- login ${code}" on the computer running Repaid to save it.`);
-}
-
 async function sendClaims(claims) {
   if (state.demo) {
     toast('Sample trips can\'t be sent. Connect your own account to file real claims.');
@@ -392,27 +451,45 @@ function renderSettings() {
   document.querySelectorAll('#interval button').forEach((b) => {
     b.setAttribute('aria-checked', String(Number(b.dataset.min) === state.settings.checkEveryMinutes));
   });
-  $('companies').innerHTML = '';
-  for (const t of state.trainCompanies) {
-    const li = document.createElement('li');
-    li.innerHTML = `<span>${esc(t.name)}</span>`;
-    if (t.signedIn) {
-      li.insertAdjacentHTML('beforeend', '<span class="ok">Signed in</span>');
-    } else {
-      const b = document.createElement('button');
-      b.className = 'btn btn-quiet';
-      b.type = 'button';
-      b.textContent = 'Sign in';
-      const any = state.claims.find((c) => c.operatorCode === t.code);
-      b.addEventListener('click', () => signInTo(t.code, t.name, any?.claimUrl));
-      li.append(b);
-    }
-    $('companies').append(li);
-  }
+
+  const a = state.account ?? {};
+  $('filingAccount').innerHTML = `
+    <li><span>Delay Repay login</span><span class="muted">${a.hasDefaultLogin ? esc(a.defaultEmail) : 'Not added'} <button class="link-btn" id="changeLogin" type="button">${a.hasDefaultLogin ? 'Change' : 'Add'}</button></span></li>
+    <li><span>Pay me</span><span class="muted">${a.payout === 'bank' ? 'By bank transfer' : a.payout === 'card' ? 'Back to the card I paid with' : 'Not chosen'}</span></li>`;
+  $('changeLogin').addEventListener('click', () => {
+    $('settingsLoginForm').hidden = !$('settingsLoginForm').hidden;
+    if (!$('settingsLoginForm').hidden) $('sLoginEmail').focus();
+  });
+
+  const label = {
+    ready: '<span class="ok">Files for you</span>',
+    'needs-login': '<button class="btn btn-quiet" type="button" data-login>Add login</button>',
+    'not-supported': '<span class="muted">You send these for now</span>',
+  };
+  $('companies').innerHTML = state.trainCompanies.map((t) => `<li><span>${esc(t.name)}</span>${label[t.status]}</li>`).join('');
+  $('companies').querySelectorAll('[data-login]').forEach((b) => b.addEventListener('click', openLoginForm));
+
   $('accounts').innerHTML = `
-    <li><span>Email</span>${state.demo ? '<span>Sample trips</span>' : '<span class="ok">Connected</span>'}</li>
-    <li><span>Realtime Trains</span>${state.demo ? '<span>Sample trips</span>' : '<span class="ok">Connected</span>'}</li>`;
+    <li><span>Email</span>${state.demo ? '<span class="muted">Sample trips</span>' : '<span class="ok">Connected</span>'}</li>
+    <li><span>Realtime Trains</span>${state.demo ? '<span class="muted">Sample trips</span>' : '<span class="ok">Connected</span>'}</li>`;
 }
+
+$('settingsLoginForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (state.demo) {
+    toast("Sample trips don't use a real login.");
+    return;
+  }
+  try {
+    state = await api('/api/train-login', { method: 'POST', body: { email: $('sLoginEmail').value, password: $('sLoginPass').value } });
+    $('sLoginPass').value = '';
+    $('settingsLoginForm').hidden = true;
+    render();
+    toast('Login saved. Repaid will use it from the next check.');
+  } catch (err) {
+    toast(err.message);
+  }
+});
 
 $('settingsBtn').addEventListener('click', () => openSheet('settings'));
 $('autoClaim').addEventListener('click', async () => {

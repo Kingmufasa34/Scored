@@ -89,6 +89,31 @@ Sign in in the browser window, press Enter, and the session is saved under
 Field mapping (`formSelectors` in `operators.ts`) still has to be done per operator
 from inside a signed-in session.
 
+## Hands-free filing
+
+You set this up once in the app: your Delay Repay email and password (the one you
+use for train companies' Delay Repay accounts) and how you want to be paid. From
+then on, for every delayed journey the app:
+
+1. opens the train company's claim page with its saved session;
+2. signs in by itself with your saved login if the session has run out, and saves the new one;
+3. fills the claim and your payout choice, submits it, and keeps the company's
+   claim reference and a screenshot as the receipt.
+
+It only comes back to you when it can't finish: no login saved, login rejected,
+the site asks for a CAPTCHA or a code, or the site has changed. Each case shows one
+clear action under "Needs you".
+
+- Logins and bank details are stored encrypted (AES-256-GCM) in `data/vault.enc`.
+  Set `REPAID_SECRET` to a long random string on the server; otherwise a key is
+  generated in `data/secret.key`. Nothing secret is ever sent to the browser.
+- The server needs a browser for this: `npx playwright install chromium`, or set
+  `CHROME_PATH` to an installed Chrome.
+- **A train company is only switched on once its sign-in and claim pages have been
+  checked on the live site** and their details added to `operators.ts` (`login`,
+  `formSelectors`, `claimForm`). Until then the app says it can't file with that
+  company yet and shows everything needed to send it yourself. Nothing is guessed.
+
 ## Phone app (mobile web dashboard)
 
 There's a mobile-first web front end so you can run everything from your phone — see your journeys, delays and estimated payouts, and prepare a claim with one tap. It installs to your home screen as a PWA.

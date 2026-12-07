@@ -27,6 +27,10 @@ export interface ClaimDTO {
   bandLabel?: string;
   reason?: string;
   submissionDetail?: string;
+  /** Why hands-free filing stopped, if it did. */
+  stopCode?: string;
+  /** The train company's claim reference, once filed. */
+  reference?: string;
   operatorCode: string;
   scheduledArrival?: string;
   /** The train hasn't reached its booked arrival time yet. */
@@ -66,6 +70,8 @@ export function toClaimDTO(claim: Claim, now = new Date()): ClaimDTO {
     bandLabel: claim.bandLabel,
     reason: claim.reason,
     submissionDetail: claim.submission?.detail,
+    stopCode: claim.submission?.code,
+    reference: claim.submission?.reference,
     operatorCode: claim.operator.code,
     scheduledArrival: j.scheduledArrival,
     upcoming: isUpcoming(j.date, claim.delay.bookedArrival ?? j.scheduledArrival, now),

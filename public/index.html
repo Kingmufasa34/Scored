@@ -46,6 +46,30 @@
             <button class="btn btn-quiet" id="rttBtn" type="submit">Connect</button>
           </form>
         </li>
+        <li class="setup-step" id="stepFile">
+          <div class="setup-head">
+            <h2>File claims for me</h2>
+            <span class="setup-done" hidden>Saved</span>
+          </div>
+          <p>The email and password you use for train companies' Delay Repay accounts, so Repaid can sign in and file for you. Stored encrypted, never shown again.</p>
+          <form class="rtt-form" id="loginForm" autocomplete="off">
+            <label class="field"><span>Delay Repay email</span><input id="loginEmail" type="email" required /></label>
+            <label class="field"><span>Password</span><input id="loginPass" type="password" required /></label>
+            <fieldset class="payout">
+              <legend>Pay me</legend>
+              <label class="choice"><input type="radio" name="payout" value="card" checked /> Back to the card I paid with</label>
+              <label class="choice"><input type="radio" name="payout" value="bank" /> By bank transfer</label>
+              <div class="bank" id="bankFields" hidden>
+                <label class="field"><span>Name on the account</span><input id="bankName" autocomplete="off" /></label>
+                <div class="bank-row">
+                  <label class="field"><span>Sort code</span><input id="bankSort" inputmode="numeric" maxlength="8" autocomplete="off" /></label>
+                  <label class="field"><span>Account number</span><input id="bankAcc" inputmode="numeric" maxlength="8" autocomplete="off" /></label>
+                </div>
+              </div>
+            </fieldset>
+            <button class="btn btn-quiet" id="loginBtn" type="submit">Save</button>
+          </form>
+        </li>
       </ol>
 
       <div class="welcome-foot">
@@ -115,8 +139,15 @@
           </div>
         </div>
 
+        <h3 class="setting-group">Filing for you</h3>
+        <ul class="accounts" id="filingAccount"></ul>
+        <form class="rtt-form setting-form" id="settingsLoginForm" autocomplete="off" hidden>
+          <label class="field"><span>Delay Repay email</span><input id="sLoginEmail" type="email" required /></label>
+          <label class="field"><span>Password</span><input id="sLoginPass" type="password" required /></label>
+          <button class="btn btn-primary" type="submit">Save login</button>
+        </form>
+
         <h3 class="setting-group">Train companies</h3>
-        <p class="setting-hint">Each train company needs you to sign in once before claims can be filed for you.</p>
         <ul class="companies" id="companies"></ul>
 
         <h3 class="setting-group">Accounts</h3>

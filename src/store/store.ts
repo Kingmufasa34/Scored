@@ -11,6 +11,8 @@ interface Record_ {
   date: string;
   /** Last submission outcome, so the app can show it across restarts. */
   detail?: string;
+  code?: string;
+  reference?: string;
 }
 
 /**
@@ -49,6 +51,8 @@ export class ClaimStore {
       route: `${claim.delay.journey.originName} → ${claim.delay.journey.destinationName}`,
       date: claim.delay.journey.date,
       detail: claim.submission?.detail ?? claim.reason,
+      code: claim.submission?.code,
+      reference: claim.submission?.reference,
     });
   }
 

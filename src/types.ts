@@ -116,6 +116,39 @@ export interface Operator {
    * expected to drift — auto-submit always screenshots for you to verify.
    */
   formSelectors?: Partial<Record<ClaimField, string>>;
+  /** How to sign in to this company's Delay Repay account, for hands-free filing. */
+  login?: OperatorLogin;
+  /** How to finish the claim form once the fields are filled. */
+  claimForm?: OperatorClaimForm;
+}
+
+/** CSS selectors for an operator's Delay Repay sign-in page. */
+export interface OperatorLogin {
+  url: string;
+  email: string;
+  password: string;
+  submit: string;
+  /** Present only when signed in (e.g. a "Sign out" link). */
+  signedIn: string;
+  /** Present only when sign-in failed (e.g. an error banner). Optional. */
+  error?: string;
+}
+
+/** CSS selectors to complete and confirm a claim. */
+export interface OperatorClaimForm {
+  submit: string;
+  /** Element shown after a successful claim. */
+  confirmation: string;
+  /** Element holding the operator's claim reference, if shown. */
+  reference?: string;
+  /** Payout choices on the form. */
+  payout?: {
+    card?: string;
+    bank?: string;
+    accountName?: string;
+    sortCode?: string;
+    accountNumber?: string;
+  };
 }
 
 export type ClaimField =
@@ -159,5 +192,28 @@ export interface Claim {
     detail?: string;
     /** Path to the prepared claim file or the auto-submit screenshot. */
     artifactPath?: string;
+    /** Why hands-free filing stopped, so the app can show the right next step. */
+    code?: SubmitStopCode;
+    /** The train company's own claim reference, once filed. */
+    reference?: string;
   };
 }
+
+/**
+ * Why hands-free filing couldn't finish:
+ * - not-supported: this train company's sign-in and claim pages aren't set up in Repaid yet
+ * - no-login: no train company login saved
+ * - login-failed: the saved login was rejected
+ * - human-check: the site asked for a CAPTCHA or a code only a person can give
+ * - form-changed: the page didn't look as expected (site changed)
+ * - no-confirmation: submitted, but no confirmation appeared
+ * - browser-missing: the automated browser isn't installed on the server
+ */
+export type SubmitStopCode =
+  | 'not-supported'
+  | 'no-login'
+  | 'login-failed'
+  | 'human-check'
+  | 'form-changed'
+  | 'no-confirmation'
+  | 'browser-missing';

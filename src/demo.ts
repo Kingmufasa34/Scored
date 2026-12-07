@@ -202,7 +202,7 @@ export class DemoAutoSubmitter {
         ...claim,
         status: 'submitted',
         updatedAt: now,
-        submission: { mode: 'auto', ok: true, detail: `Filed with ${claim.operator.name}.` },
+        submission: { mode: 'auto', ok: true, detail: `Filed with ${claim.operator.name}. Their reference: DR${claim.id.slice(0, 6).toUpperCase()}.`, reference: `DR${claim.id.slice(0, 6).toUpperCase()}` },
       };
     }
     return {
@@ -212,7 +212,8 @@ export class DemoAutoSubmitter {
       submission: {
         mode: 'auto',
         ok: false,
-        detail: `Sign in to ${claim.operator.name} once so this can be filed for you.`,
+        detail: `Repaid can't file with ${claim.operator.name} by itself yet. Send this one on their claim page; every detail is below.`,
+        code: 'not-supported',
       },
     };
   }

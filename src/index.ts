@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { loadConfig } from './config.js';
 import { PlaywrightSubmitter, sessionPath } from './claim/playwrightSubmitter.js';
+import { Vault } from './vault.js';
 import { resolveOperator } from './claim/operators.js';
 import { PrepareSubmitter, type Submitter } from './claim/submitter.js';
 import { renderClaimLine } from './claim/render.js';
@@ -86,6 +87,7 @@ async function cmdRun(flags: Flags): Promise<void> {
           autoConfirm: Boolean(flags.confirm),
           headed: Boolean(flags.headed),
           sessionDir: `${cfg.dataDir}/sessions`,
+          credentials: new Vault(cfg.dataDir),
         })
       : new PrepareSubmitter(cfg.preparedDir);
 
@@ -150,6 +152,7 @@ async function cmdImport(file: string | undefined, flags: Flags): Promise<void> 
           autoConfirm: Boolean(flags.confirm),
           headed: Boolean(flags.headed),
           sessionDir: `${cfg.dataDir}/sessions`,
+          credentials: new Vault(cfg.dataDir),
         })
       : new PrepareSubmitter(outDir);
 

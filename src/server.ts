@@ -9,7 +9,8 @@ import { PrepareSubmitter, type Submitter } from './claim/submitter.js';
 import { DemoAutoSubmitter } from './demo.js';
 import { readSettings, writeSettings, type AppSettings } from './web/settings.js';
 import { APP_NAME } from './brand.js';
-import { PlaywrightSubmitter, sessionPath } from './claim/playwrightSubmitter.js';
+import { PlaywrightSubmitter, canFileHandsFree, sessionPath } from './claim/playwrightSubmitter.js';
+import { Vault } from './vault.js';
 import { promises as fs } from 'node:fs';
 import { renderClaimMarkdown } from './claim/render.js';
 import { buildWebDeps } from './web/deps.js';
@@ -33,6 +34,7 @@ let checking = false;
 let bookingsWatched = 0;
 let deps = await buildWebDeps(cfg);
 let timer: NodeJS.Timeout | undefined;
+const vault = new Vault(cfg.dataDir);
 
 /**
  * Check every booking, and — with auto-claim on — file a claim for every
@@ -56,6 +58,8 @@ async function refresh(): Promise<void> {
             screenshotDir: `${cfg.preparedDir}/auto`,
             autoConfirm: true,
             sessionDir: `${cfg.dataDir}/sessions`,
+            credentials: vault,
+            executablePath: process.env.CHROME_PATH,
           });
 
     const claims = await processTickets(
@@ -82,7 +86,13 @@ function restoreStatus(claim: Claim): Claim {
   return {
     ...claim,
     status: rec.status,
-    submission: { mode: rec.status === 'submitted' ? 'auto' : 'prepare', ok: rec.status === 'submitted', detail: rec.detail },
+    submission: {
+      mode: rec.status === 'submitted' ? 'auto' : 'prepare',
+      ok: rec.status === 'submitted',
+      detail: rec.detail,
+      code: rec.code as NonNullable<Claim['submission']>['code'],
+      reference: rec.reference,
+    },
   };
 }
 
@@ -106,16 +116,21 @@ async function schedule(): Promise<void> {
   }, at - now);
 }
 
-/** Train companies on your tickets, and whether Repaid can file with them yet. */
-async function trainCompanies(): Promise<Array<{ code: string; name: string; signedIn: boolean }>> {
-  const seen = new Map<string, string>();
-  for (const c of cache.values()) seen.set(c.operator.code, c.operator.name);
+/**
+ * Train companies on your tickets, and whether Repaid can file with each by
+ * itself: ready (set up and you've given a login), needs-login, or
+ * not-supported (its pages aren't set up in Repaid yet).
+ */
+async function trainCompanies(): Promise<Array<{ code: string; name: string; status: 'ready' | 'needs-login' | 'not-supported' }>> {
+  const seen = new Map<string, Claim['operator']>();
+  for (const c of cache.values()) seen.set(c.operator.code, c.operator);
   const out = [];
-  for (const [code, name] of seen) {
-    const signedIn = deps.demo
-      ? ['VT', 'GW', 'GR'].includes(code)
-      : await fs.access(sessionPath(`${cfg.dataDir}/sessions`, code)).then(() => true, () => false);
-    out.push({ code, name, signedIn });
+  for (const [code, op] of seen) {
+    let status: 'ready' | 'needs-login' | 'not-supported';
+    if (deps.demo) status = ['VT', 'GW', 'GR'].includes(code) ? 'ready' : 'not-supported';
+    else if (!canFileHandsFree(op)) status = 'not-supported';
+    else status = (await vault.loginFor(code)) ? 'ready' : 'needs-login';
+    out.push({ code, name: op.name, status });
   }
   return out.sort((a, b) => a.name.localeCompare(b.name));
 }
@@ -137,6 +152,7 @@ async function state() {
     settings,
     bookingsWatched,
     trainCompanies: await trainCompanies(),
+    account: deps.demo ? { hasDefaultLogin: true, defaultEmail: 'sa••••@example.co.uk', companies: [], payout: 'card' as const } : await vault.summary(),
     minDelayMinutes: cfg.minDelayMinutes,
     summary: {
       claimedGbp: sum(['claimed']),
@@ -151,6 +167,47 @@ async function state() {
 // ── API ──────────────────────────────────────────────────────────────────────
 
 app.get('/api/state', async (_req, res) => {
+  res.json(await state());
+});
+
+/** Which logins and payout choice are saved — never the secrets themselves. */
+app.get('/api/account', async (_req, res) => {
+  res.json(await vault.summary());
+});
+
+/** One login used for every train company's Delay Repay account. Never sent back. */
+app.post('/api/train-login', async (req, res) => {
+  const email = String(req.body?.email ?? '').trim();
+  const password = String(req.body?.password ?? '');
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || password.length < 1) {
+    res.status(400).json({ error: 'Enter the email and password you use for Delay Repay.' });
+    return;
+  }
+  const code = typeof req.body?.operatorCode === 'string' ? req.body.operatorCode : undefined;
+  if (code) await vault.setLogin(code, { email, password });
+  else await vault.setDefaultLogin({ email, password });
+  await refresh().catch((err) => log.warn(String(err)));
+  res.json(await state());
+});
+
+/** How compensation is paid: back to the card used, or bank transfer. */
+app.post('/api/payout', async (req, res) => {
+  const method = req.body?.method;
+  if (method === 'card') {
+    await vault.setPayout({ method: 'card' });
+  } else if (method === 'bank') {
+    const accountName = String(req.body?.accountName ?? '').trim();
+    const sortCode = String(req.body?.sortCode ?? '').replace(/\D/g, '');
+    const accountNumber = String(req.body?.accountNumber ?? '').replace(/\D/g, '');
+    if (!accountName || sortCode.length !== 6 || accountNumber.length !== 8) {
+      res.status(400).json({ error: 'Enter the account name, a 6-digit sort code and an 8-digit account number.' });
+      return;
+    }
+    await vault.setPayout({ method: 'bank', accountName, sortCode, accountNumber });
+  } else {
+    res.status(400).json({ error: 'Choose card or bank transfer.' });
+    return;
+  }
   res.json(await state());
 });
 
@@ -206,6 +263,8 @@ app.post('/api/claims/:id/submit', async (req, res) => {
       screenshotDir: `${cfg.preparedDir}/auto`,
       autoConfirm: Boolean(req.body?.confirm),
       sessionDir: `${cfg.dataDir}/sessions`,
+      credentials: vault,
+      executablePath: process.env.CHROME_PATH,
     });
     const updated = await submitter.submit(claim);
     cache.set(updated.id, updated);
