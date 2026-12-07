@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
+import crypto from 'node:crypto';
 import { loadConfig } from './config.js';
 import { log } from './logger.js';
 import type { Claim } from './types.js';
@@ -23,6 +24,22 @@ const PUBLIC_DIR = path.resolve(__dirname, '..', 'public');
 
 const cfg = loadConfig();
 const app = express();
+
+/**
+ * When the app is reachable from the internet, APP_PASSCODE locks the whole
+ * app (pages and API) behind the browser's own sign-in prompt.
+ */
+const PASSCODE = process.env.APP_PASSCODE;
+if (PASSCODE) {
+  app.use((req, res, next) => {
+    const header = req.headers.authorization ?? '';
+    const given = header.startsWith('Basic ') ? Buffer.from(header.slice(6), 'base64').toString('utf8').split(':').slice(1).join(':') : '';
+    const ok = given.length === PASSCODE.length && crypto.timingSafeEqual(Buffer.from(given), Buffer.from(PASSCODE));
+    if (ok) return next();
+    res.set('WWW-Authenticate', 'Basic realm="Repaid", charset="UTF-8"').status(401).send('Passcode needed.');
+  });
+}
+
 app.use(express.json());
 app.use(authRoutes(cfg));
 
